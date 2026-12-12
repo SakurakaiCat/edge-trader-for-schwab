@@ -8,9 +8,14 @@ Writes docs/screenshot-*.png. Open every image afterwards and check it shows the
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))                       # the script is run as scripts/capture_screenshots.py
+
 from playwright.sync_api import sync_playwright
 
-OUT = Path(__file__).resolve().parents[1] / "docs"
+from companion.local_auth import AUTH
+
+OUT = ROOT / "docs"
 PORT = sys.argv[1] if len(sys.argv) > 1 else "8770"
 BASE = f"http://127.0.0.1:{PORT}"
 
@@ -33,7 +38,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 1680, "height": 1080}, device_scale_factor=2)
-        page.goto(BASE, wait_until="load")
+        page.goto(BASE + AUTH.fragment(), wait_until="load")
         page.wait_for_selector("text=Day trades", timeout=20000)
         page.wait_for_timeout(2000)
         page.click(".li[data-sel='NVDA']")          # the newest trade is focused by default; show NVDA
@@ -79,13 +84,13 @@ def main():
         ticket_shot(page, "screenshot-spread-ticket.png")
         # The floating Manage window view
         m = browser.new_page(viewport={"width": 560, "height": 620}, device_scale_factor=2)
-        m.goto(BASE + "/?view=manage", wait_until="load")
+        m.goto(BASE + "/?view=manage" + AUTH.fragment(), wait_until="load")
         m.wait_for_timeout(2500)
         m.screenshot(path=str(OUT / "screenshot-manage-window.png"))
         # The Pad window in its Matrix layout, NVDA picked
         p = browser.new_page(viewport={"width": 1180, "height": 780}, device_scale_factor=2)
         p.add_init_script("try { localStorage.setItem('padTheme', 'x') } catch (e) {}")
-        p.goto(BASE + "/?view=pad", wait_until="load")
+        p.goto(BASE + "/?view=pad" + AUTH.fragment(), wait_until="load")
         p.wait_for_timeout(2500)
         p.fill("#pad-sym", "NVDA")
         p.press("#pad-sym", "Enter")

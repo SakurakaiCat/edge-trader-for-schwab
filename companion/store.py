@@ -17,6 +17,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .filesec import private_file
+
 DB = Path(__file__).resolve().parent.parent / "data" / "companion.db"
 
 SCHEMA = """
@@ -71,7 +73,7 @@ def _hash(obj) -> str:
 
 class Store:
     def __init__(self, path: Path = DB):
-        path.parent.mkdir(parents=True, exist_ok=True)
+        private_file(path)
         self._con = sqlite3.connect(path, check_same_thread=False)
         self._con.executescript(SCHEMA)
         self._lock = threading.Lock()

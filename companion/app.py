@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -20,11 +21,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .bracket import price_offset
+from .filesec import private_file
+from .local_auth import AUTH, enabled as local_auth_enabled
 from .poller import Poller
 from .trading import OCC_RE, Trader, quote_fields
 from .view import private_view
@@ -87,6 +90,42 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Edge Trader for Schwab", lifespan=lifespan, docs_url=None, redoc_url=None)
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+AUTH_COOKIE = "edge_trader_auth"
+
+SECURITY_HEADERS = {
+    # The trading page must never be framed: its own script supplies X-Companion inside a frame,
+    # so framing would bypass the CSRF value of that header for clicks the victim is tricked into.
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+BOOTSTRAP_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Edge Trader sign-in</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e13;color:#dde3ea;
+font:14px system-ui,sans-serif}.box{max-width:520px;padding:28px;border:1px solid #2e3a48;border-radius:10px;background:#12171e}
+input{width:100%;box-sizing:border-box;margin:10px 0;padding:10px;border-radius:6px;border:1px solid #2e3a48;background:#0a0d12;color:#dde3ea}
+button{padding:10px 14px;border:0;border-radius:6px;background:#4c8dff;color:#fff;font-weight:700}p{color:#9aa6b2}.bad{color:#ff8f88}</style></head>
+<body><div class="box"><h1>Unlock Edge Trader</h1><p>This local server now asks for its local key before it answers.
+Start it with <b>launch.bat</b> again, or paste the key from <b>data/local_api_key</b>. The key stays in this browser as a
+strict, HttpOnly cookie.</p><input id="k" type="password" autocomplete="off" placeholder="local key"><br>
+<button id="go" type="button">Unlock</button><p class="bad" id="m"></p></div><script>
+async function unlock(k){const r=await fetch('/api/auth/bootstrap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:k})});
+if(r.ok){history.replaceState(null,'',location.pathname+location.search);location.reload()}else{document.getElementById('m').textContent='That key did not match.'}}
+const key=new URLSearchParams(location.hash.slice(1)).get('key');if(key)unlock(key);
+document.getElementById('go').onclick=()=>unlock(document.getElementById('k').value.trim());
+document.getElementById('k').addEventListener('keydown',e=>{if(e.key==='Enter')unlock(e.target.value.trim())});
+</script></body></html>"""
+
+
+def _secure(response):
+    for k, v in SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+    return response
 
 
 @app.middleware("http")
@@ -94,13 +133,33 @@ async def only_local_host(request: Request, call_next):
     """A page on another domain that resolves to 127.0.0.1 (DNS rebinding) sends its own Host
     header: refuse it, so no other site can read positions or balances."""
     if request.headers.get("host") not in HOSTS:
-        return JSONResponse({"error": "unexpected host"}, status_code=403)
+        return _secure(JSONResponse({"error": "unexpected host"}, status_code=403))
+    if local_auth_enabled() and request.url.path not in ("/", "/api/auth/bootstrap") and not AUTH.valid_cookie(
+            request.cookies.get(AUTH_COOKIE)):
+        return _secure(JSONResponse({"error": "local authentication required"}, status_code=401))
     if DEMO and request.method == "POST" and (request.url.path.startswith("/api/position/")
                                               or request.url.path in ("/api/ticket/submit", "/api/ticket/cancel",
                                                                       "/api/ticket/cancel_entries", "/api/ticket/arm",
                                                                       "/api/ticket/preview")):
-        return JSONResponse({"ok": False, "error": "Demo mode: no orders and no Schwab calls."})
-    return await call_next(request)
+        return _secure(JSONResponse({"ok": False, "error": "Demo mode: no orders and no Schwab calls."}))
+    return _secure(await call_next(request))
+
+
+@app.post("/api/auth/bootstrap", include_in_schema=False)
+async def auth_bootstrap(request: Request):
+    """Exchange the launch URL's fragment key for the cookie the dashboard uses after that."""
+    if not local_auth_enabled():
+        return {"ok": True}
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    key = body.get("key") if isinstance(body, dict) else None
+    if not isinstance(key, str) or not AUTH.valid(key):
+        return JSONResponse({"ok": False, "error": "bad key"}, status_code=401)
+    out = JSONResponse({"ok": True})
+    out.set_cookie(AUTH_COOKIE, AUTH.cookie_value(), max_age=365 * 86400, httponly=True, samesite="strict")
+    return out
 
 
 def _guard(request: Request) -> None:
@@ -111,9 +170,24 @@ def _guard(request: Request) -> None:
         raise HTTPException(403, "cross-origin request refused")
 
 
+def _html_with_nonce(html: str) -> HTMLResponse:
+    nonce = secrets.token_urlsafe(16)
+    csp = (
+        f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    )
+    return HTMLResponse(
+        html.replace("<script>", f'<script nonce="{nonce}">', 1),
+        headers={"Cache-Control": "no-store", "Content-Security-Policy": csp},
+    )
+
+
 @app.get("/")
-def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+def index(request: Request):
+    if local_auth_enabled() and not AUTH.valid_cookie(request.cookies.get(AUTH_COOKIE)):
+        return _html_with_nonce(BOOTSTRAP_HTML)
+    return _html_with_nonce((STATIC / "index.html").read_text(encoding="utf-8"))
 
 
 LOGIN_PROC = None
@@ -647,7 +721,7 @@ def main() -> None:
     import uvicorn
     # The launcher runs us windowless (pythonw: no console to close by accident), so all output,
     # including any crash traceback, goes to data/companion.log.
-    LOG.parent.mkdir(parents=True, exist_ok=True)
+    private_file(LOG)
     if sys.stdout is None or sys.stderr is None:
         sys.stdout = sys.stderr = open(LOG, "a", encoding="utf-8", buffering=1)
         handlers = [logging.StreamHandler(sys.stderr)]               # already the log file
@@ -657,5 +731,6 @@ def main() -> None:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("companion").info("Edge Trader %s starting (pid %s)%s", __version__, os.getpid(),
                                         " in DEMO mode" if DEMO else "")
+    AUTH.ensure()
     # One process, no reload: exactly one poller.
     uvicorn.run(app, host="127.0.0.1", port=PORT, workers=1, log_level="warning")

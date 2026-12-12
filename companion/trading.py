@@ -17,6 +17,7 @@ Safety that is engineering, not coaching:
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import time
@@ -391,30 +392,147 @@ def _greek(v, lo: float, hi: float):
     return round(x, 3) if lo <= x <= hi else None
 
 
+def _market_schema_error(kind: str, field: str) -> ValueError:
+    return ValueError(f"Schwab sent a malformed option {kind} ({field})")
+
+
+def _schema_number(v, kind: str, field: str, *, default=None, minimum=None, maximum=None):
+    """A finite JSON number, never a string: market data is HTML one step later."""
+    if v is None:
+        return default
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise _market_schema_error(kind, field)
+    x = float(v)
+    if not math.isfinite(x) or (minimum is not None and x < minimum) or (maximum is not None and x > maximum):
+        raise _market_schema_error(kind, field)
+    return x
+
+
+def _schema_int(v, kind: str, field: str, *, default=None, minimum=None, maximum=None):
+    x = _schema_number(v, kind, field, default=None, minimum=minimum, maximum=maximum)
+    if v is None:
+        return default
+    if not float(x).is_integer():
+        raise _market_schema_error(kind, field)
+    return int(x)
+
+
+def _schema_bool(v, kind: str, field: str, default: bool = False) -> bool:
+    if v is None:
+        return default
+    if type(v) is not bool:
+        raise _market_schema_error(kind, field)
+    return v
+
+
+def _schema_text(v, kind: str, field: str, *, default=None, limit: int = 200):
+    if v is None:
+        return default
+    if not isinstance(v, str) or len(v) > limit or any(ord(ch) < 32 for ch in v):
+        raise _market_schema_error(kind, field)
+    return v
+
+
 def parse_chain(body: dict, pc: str) -> dict:
-    """One expiry of Schwab's option chain as compact rows for the picker, by strike."""
+    """One expiry of Schwab's option chain as compact rows for the picker, by strike.
+
+    Schwab's JSON is untrusted input: anything malformed is rejected here, before the
+    dashboard can interpolate it into HTML.
+    """
+    kind = "chain"
+    if not isinstance(body, dict):
+        raise _market_schema_error(kind, "body")
     rows = []
-    for _exp, strikes in (body.get("callExpDateMap" if pc == "CALL" else "putExpDateMap") or {}).items():
-        for _k, contracts in (strikes or {}).items():
-            for c in contracts or []:
-                bid, ask = c.get("bid") or 0, c.get("ask") or 0
-                mark = c.get("mark") or ((bid + ask) / 2 if bid and ask else None)
-                mult = c.get("multiplier")
+    exp_map = body.get("callExpDateMap" if pc == "CALL" else "putExpDateMap")
+    if exp_map is None:
+        exp_map = {}
+    if not isinstance(exp_map, dict):
+        raise _market_schema_error(kind, "expDateMap")
+    for _exp, strikes in exp_map.items():
+        if not isinstance(strikes, dict):
+            raise _market_schema_error(kind, "strikes")
+        for _k, contracts in strikes.items():
+            if not isinstance(contracts, list):
+                raise _market_schema_error(kind, "contracts")
+            for c in contracts:
+                if not isinstance(c, dict):
+                    raise _market_schema_error(kind, "contract")
+                symbol = _schema_text(c.get("symbol"), kind, "symbol", limit=32)
+                if not symbol or not OCC_RE.fullmatch(symbol):
+                    raise _market_schema_error(kind, "symbol")
+                strike = _schema_number(c.get("strikePrice"), kind, "strikePrice", minimum=0, maximum=10_000_000)
+                if strike is None:
+                    raise _market_schema_error(kind, "strikePrice")
+                bid = _schema_number(c.get("bid"), kind, "bid", default=0.0, minimum=0, maximum=1_000_000)
+                ask = _schema_number(c.get("ask"), kind, "ask", default=0.0, minimum=0, maximum=1_000_000)
+                sent_mark = _schema_number(c.get("mark"), kind, "mark", minimum=0, maximum=1_000_000)
+                mark = sent_mark or ((bid + ask) / 2 if bid and ask else None)
+                last = _schema_number(c.get("last"), kind, "last", minimum=0, maximum=1_000_000)
+                delta_in = _schema_number(c.get("delta"), kind, "delta")
+                volatility = _schema_number(c.get("volatility"), kind, "volatility")
+                mult = _schema_number(c.get("multiplier"), kind, "multiplier", minimum=1, maximum=100_000)
                 rows.append({
-                    "symbol": c.get("symbol"), "description": c.get("description"),
-                    "strike": c.get("strikePrice"), "bid": bid, "ask": ask, "mark": mark, "last": c.get("last"),
-                    "delta": _greek(c.get("delta"), -1.0, 1.0), "iv": _greek(c.get("volatility"), 0.0, 1000.0),
-                    "oi": c.get("openInterest"), "volume": c.get("totalVolume"),
+                    "symbol": symbol,
+                    "description": _schema_text(c.get("description"), kind, "description", limit=300),
+                    "strike": strike, "bid": bid, "ask": ask, "mark": mark, "last": last,
+                    "delta": _greek(delta_in, -1.0, 1.0), "iv": _greek(volatility, 0.0, 1000.0),
+                    "oi": _schema_int(c.get("openInterest"), kind, "openInterest", minimum=0, maximum=1_000_000_000),
+                    "volume": _schema_int(c.get("totalVolume"), kind, "totalVolume", minimum=0, maximum=10_000_000_000),
                     "spread_pct": round((ask - bid) / mark * 100, 1) if mark and ask >= bid > 0 else None,
-                    "itm": bool(c.get("inTheMoney")), "dte": c.get("daysToExpiration"),
-                    "penny": bool(c.get("pennyPilot") or c.get("isPennyPilot")),
-                    "standard": not (c.get("nonStandard") or c.get("mini")) and (mult in (None, 100, 100.0)),
+                    "itm": _schema_bool(c.get("inTheMoney"), kind, "inTheMoney"),
+                    "dte": _schema_int(c.get("daysToExpiration"), kind, "daysToExpiration", minimum=0, maximum=10_000),
+                    "penny": (_schema_bool(c.get("pennyPilot"), kind, "pennyPilot")
+                              or _schema_bool(c.get("isPennyPilot"), kind, "isPennyPilot")),
+                    "standard": (not (_schema_bool(c.get("nonStandard"), kind, "nonStandard")
+                                      or _schema_bool(c.get("mini"), kind, "mini"))
+                                 and (mult is None or mult == 100)),
                 })
-    rows = [r for r in rows if r["symbol"] and r["strike"] is not None]
     rows.sort(key=lambda r: r["strike"])
-    und = body.get("underlying") or {}
-    return {"underlying_price": body.get("underlyingPrice") or und.get("mark") or und.get("last"),
-            "underlying_name": und.get("description"), "rows": rows}
+    und_raw = body.get("underlying")
+    if und_raw is None:
+        und_raw = {}
+    if not isinstance(und_raw, dict):
+        raise _market_schema_error(kind, "underlying")
+    direct = _schema_number(body.get("underlyingPrice"), kind, "underlyingPrice", minimum=0, maximum=10_000_000)
+    und_mark = _schema_number(und_raw.get("mark"), kind, "underlying.mark", minimum=0, maximum=10_000_000)
+    und_last = _schema_number(und_raw.get("last"), kind, "underlying.last", minimum=0, maximum=10_000_000)
+    price = next((x for x in (direct, und_mark, und_last) if x is not None), None)
+    return {"underlying_price": price,
+            "underlying_name": _schema_text(und_raw.get("description"), kind, "underlying.description", limit=300),
+            "rows": rows}
+
+
+def parse_expirations(body: dict) -> list[dict]:
+    """Schwab's expiry list as canonical rows; malformed entries invalidate the whole answer."""
+    kind = "expiration list"
+    if not isinstance(body, dict):
+        raise _market_schema_error(kind, "body")
+    entries = body.get("expirationList")
+    if entries is None:
+        entries = []
+    if not isinstance(entries, list):
+        raise _market_schema_error(kind, "expirationList")
+    rows = []
+    for e in entries:
+        if not isinstance(e, dict):
+            raise _market_schema_error(kind, "expiration")
+        date = _schema_text(e.get("expirationDate"), kind, "expirationDate", limit=10)
+        if not date or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            raise _market_schema_error(kind, "expirationDate")
+        try:
+            day = datetime.strptime(date, "%Y-%m-%d").date()
+        except ValueError:
+            raise _market_schema_error(kind, "expirationDate") from None
+        if not 2000 <= day.year <= 2100:
+            raise _market_schema_error(kind, "expirationDate")
+        dte = _schema_int(e.get("daysToExpiration"), kind, "daysToExpiration", minimum=0, maximum=10_000)
+        if dte is None:
+            raise _market_schema_error(kind, "daysToExpiration")
+        rows.append({"date": date, "dte": dte,
+                     "type": _schema_text(e.get("expirationType"), kind, "expirationType", limit=8),
+                     "standard": _schema_bool(e.get("standard"), kind, "standard", True)})
+    rows.sort(key=lambda x: x["date"])
+    return rows
 
 
 PART_MODES = ("mid", "market", "ask", "bid", "bidplus", "askminus")   # partial / add price modes
@@ -637,10 +755,7 @@ class Trader:
         r = self._logged("option_expirations",
                          lambda: self._ensure().option_expiration_chain(_market_symbol(sym)))
         r.raise_for_status()
-        rows = [{"date": e.get("expirationDate"), "dte": e.get("daysToExpiration"),
-                 "type": e.get("expirationType"), "standard": e.get("standard", True) is not False}
-                for e in (r.json() or {}).get("expirationList") or [] if e.get("expirationDate")]
-        rows.sort(key=lambda e: e["date"])
+        rows = parse_expirations(r.json() or {})
         self._quote_cache[key] = (time.monotonic(), rows)
         return rows
 

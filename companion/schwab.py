@@ -17,6 +17,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv
 
+from .filesec import private_file
+
 
 def _fill_from(path: Path) -> None:
     """Take values from a shared .env wherever ours is unset or empty. .env.example ships
@@ -27,7 +29,13 @@ def _fill_from(path: Path) -> None:
 
 
 ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
+ENV_FILE = ROOT / ".env"
+if os.name == "posix" and ENV_FILE.exists():
+    try:
+        os.chmod(ENV_FILE, 0o600)                  # .env holds the Schwab app secret
+    except OSError:
+        pass
+load_dotenv(ENV_FILE)
 SHARED_ENV = Path(os.path.expanduser(os.environ["SCHWAB_ENV_FILE"])) if os.environ.get("SCHWAB_ENV_FILE") else None
 if SHARED_ENV:
     _fill_from(SHARED_ENV)        # keys shared with another app (optional)
@@ -78,6 +86,56 @@ def auth_hours_left() -> float | None:
     return None if age is None else (REFRESH_TOKEN_DAYS - age) * 24
 
 
+def _valid_fernet_key(key: str) -> str:
+    try:
+        from cryptography.fernet import Fernet
+        Fernet(key)
+    except Exception as e:
+        raise RuntimeError("SCHWAB_TOKEN_ENCRYPTION_KEY must be a valid Fernet key "
+                           "(32 bytes, urlsafe-base64 encoded).") from e
+    return key
+
+
+def token_encryption_key() -> str:
+    """Fernet key for tokens.db, held by the operating system's credential store.
+
+    SCHWAB_TOKEN_ENCRYPTION_KEY is the explicit escape hatch for headless systems without a
+    usable keyring backend. Never put that value in the shared tokens database or in git.
+    """
+    configured = os.environ.get("SCHWAB_TOKEN_ENCRYPTION_KEY")
+    if configured:
+        return _valid_fernet_key(configured)
+    service, name = "edge-trader-for-schwab", "schwab-token-encryption"
+    try:
+        import keyring
+    except ImportError as e:
+        raise RuntimeError("The keyring package is required to protect Schwab tokens. Run setup.bat again, "
+                           "or set SCHWAB_TOKEN_ENCRYPTION_KEY to a Fernet key.") from e
+    try:
+        key = keyring.get_password(service, name)
+        if key:
+            return _valid_fernet_key(key)
+        from cryptography.fernet import Fernet
+        key = Fernet.generate_key().decode()     # a valid 32-byte Fernet key, base64url-encoded
+        keyring.set_password(service, name, key)
+        return key
+    except Exception as e:
+        raise RuntimeError("No usable OS credential store for Schwab token encryption. Unlock your keyring, "
+                           "or set SCHWAB_TOKEN_ENCRYPTION_KEY to a Fernet key.") from e
+
+
+def tokens_need_encryption(db: Path = TOKENS_DB) -> bool:
+    """True when the schwabdev row still has a plaintext token. SQLite answers the prefix test;
+    the token values themselves are not read here."""
+    try:
+        with sqlite3.connect(db) as con:
+            row = con.execute("select substr(access_token, 1, 4) = 'enc:', substr(refresh_token, 1, 4) = 'enc:', "
+                              "substr(id_token, 1, 4) = 'enc:' from schwabdev limit 1").fetchone()
+    except sqlite3.Error:
+        return False
+    return bool(row) and not all(row)
+
+
 class ReadOnlyClient:
     """Wraps schwabdev.Client and exposes only the methods in its allowlist."""
 
@@ -100,6 +158,7 @@ def make_trading_client() -> ReadOnlyClient:
 
 
 def make_client(allowed: frozenset[str] = _ALLOWED) -> ReadOnlyClient:
+    private_file(TOKENS_DB)
     left = auth_hours_left()
     if left is None or left < SAFETY_HOURS:
         raise AuthExpired(
@@ -114,14 +173,20 @@ def make_client(allowed: frozenset[str] = _ALLOWED) -> ReadOnlyClient:
     secret = os.environ.get("SCHWAB_APP_SECRET")
     if not key or not secret:
         raise RuntimeError("SCHWAB_APP_KEY / SCHWAB_APP_SECRET not found: set them in .env (see .env.example)")
+    plaintext = tokens_need_encryption(TOKENS_DB)
     inner = schwabdev.Client(
         app_key=key,
         app_secret=secret,
         callback_url=os.environ.get("SCHWAB_CALLBACK_URL", "https://127.0.0.1"),
         tokens_db=str(TOKENS_DB),
+        encryption=token_encryption_key(),
         call_on_auth=_no_prompt,
         open_browser_for_auth=False,
     )
+    if plaintext:
+        # schwabdev only encrypts when it writes tokens. Refreshing the access token once rewrites
+        # the whole row encrypted; if Schwab cannot answer now, the next successful refresh does it.
+        inner.tokens.update_tokens(force_access_token=True)
     # schwabdev retries 429/5xx three times with backoff inside one call. That hides
     # requests from the budget and blocks the poller, and a retried POST could place an
     # order twice. No automatic retries anywhere.

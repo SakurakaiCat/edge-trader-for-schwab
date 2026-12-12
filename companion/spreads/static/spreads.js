@@ -48,7 +48,7 @@
     #sp-risk .btn { height: 30px; padding: 0 10px; font-size: 12px; }
     .sp-legs { width: 100%; border-collapse: collapse; font-size: 13px; margin: 2px 0 4px; }
     .sp-legs th { text-align: left; color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; padding: 4px 8px; }
-    .sp-legs td { padding: 5px 8px; border-top: 1px solid var(--line); font-family: "JetBrains Mono", Consolas, monospace; }
+    .sp-legs td { padding: 5px 8px; border-top: 1px solid var(--line); font-family: Consolas, "Cascadia Mono", monospace; }
     .sp-bar { position: relative; height: 8px; border-radius: 4px; margin: 26px 8px 22px;
               background: linear-gradient(90deg, rgba(229,83,75,.55), rgba(229,83,75,.15) var(--z), rgba(63,182,139,.15) var(--z), rgba(63,182,139,.55)); }
     .sp-bar .mk { position: absolute; top: -5px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: #fff; border: 3px solid var(--blue); }
@@ -153,10 +153,10 @@
     rs.forEach((r, i) => { const d = Math.abs(r.strike - und); if (und && d < best) { best = d; atm = i; } });
     el.innerHTML = `<table><thead><tr><th>Strike</th><th>Bid</th><th>Ask</th><th>Mark</th><th>Δ</th><th>OI</th></tr></thead><tbody>
       ${rs.map((r, i) => `<tr class="row${r.itm ? " itm" : ""}${S.near && S.near.symbol === r.symbol ? " near" : ""}${S.far && S.far.symbol === r.symbol ? " far" : ""}${i === atm ? " atm" : ""}" data-sym="${esc(r.symbol)}">
-        <td>${fmtK(r.strike)}${cp}${S.near && S.near.symbol === r.symbol ? ` <span style="font-size:10px">${S.kind === "CREDIT" ? "SELL" : "BUY"}</span>` : S.far && S.far.symbol === r.symbol ? ` <span style="font-size:10px">${S.kind === "CREDIT" ? "BUY" : "SELL"}</span>` : i === atm ? ` <span class="mut" style="font-size:10px">ATM</span>` : ""}</td>
+        <td>${esc(fmtK(r.strike))}${cp}${S.near && S.near.symbol === r.symbol ? ` <span style="font-size:10px">${S.kind === "CREDIT" ? "SELL" : "BUY"}</span>` : S.far && S.far.symbol === r.symbol ? ` <span style="font-size:10px">${S.kind === "CREDIT" ? "BUY" : "SELL"}</span>` : i === atm ? ` <span class="mut" style="font-size:10px">ATM</span>` : ""}</td>
         <td>${px(r.bid)}</td><td>${px(r.ask)}</td><td>${px(r.mark)}</td>
         <td>${r.delta == null ? "-" : r.delta.toFixed(2).replace(/^(-?)0\./, "$1.")}</td>
-        <td>${r.oi == null ? "-" : r.oi >= 1000 ? (r.oi / 1000).toFixed(1) + "k" : r.oi}</td></tr>`).join("")}</tbody></table>`;
+        <td>${esc(r.oi == null ? "-" : r.oi >= 1000 ? (r.oi / 1000).toFixed(1) + "k" : r.oi)}</td></tr>`).join("")}</tbody></table>`;
     const sel = el.querySelector("tr.near") || el.querySelector("tr.atm");
     if (sel && !el.dataset.scrolled) { el.scrollTop = Math.max(0, sel.offsetTop - el.clientHeight / 2); el.dataset.scrolled = "1"; }
   }
@@ -165,7 +165,7 @@
     if (!S.near) { el.innerHTML = `<span class="mut" style="font-size:12px">Pick a strike first.</span>`; return; }
     const out = outward(S.near).slice(0, 4);
     if (!out.length) { el.innerHTML = `<span class="mut" style="font-size:12px">No strike further out in this list.</span>`; return; }
-    el.innerHTML = out.map(r => `<button type="button" class="btn${S.far && S.far.symbol === r.symbol ? " on" : ""}" data-sym="${esc(r.symbol)}">${fmtK(Math.abs(r.strike - S.near.strike))} <small class="mut">${fmtK(r.strike)}</small></button>`).join("");
+    el.innerHTML = out.map(r => `<button type="button" class="btn${S.far && S.far.symbol === r.symbol ? " on" : ""}" data-sym="${esc(r.symbol)}">${esc(fmtK(Math.abs(r.strike - S.near.strike)))} <small class="mut">${esc(fmtK(r.strike))}</small></button>`).join("");
   }
   function renderExps() {
     const el = $("sp-exp");
@@ -174,8 +174,8 @@
     if (!S.exps.length) { el.innerHTML = `<span class="mut" style="font-size:12px">Loading expiries...</span>`; return; }
     const day = e => new Date(e.date + "T12:00:00");
     const lab = e => e.dte === 0 ? "0DTE" : `${day(e).getDate()} ${MONTHS[day(e).getMonth()]}`;
-    el.innerHTML = S.exps.slice(0, 10).map(e => `<button type="button" class="btn${e.date === S.exp ? " on" : ""}" data-exp="${e.date}"
-      title="${day(e).toLocaleDateString("en-US", {weekday: "long"})} ${e.date}">${lab(e)}${e.dte ? `<small>${e.dte}d</small>` : ""}</button>`).join("");
+    el.innerHTML = S.exps.slice(0, 10).map(e => `<button type="button" class="btn${e.date === S.exp ? " on" : ""}" data-exp="${esc(e.date)}"
+      title="${day(e).toLocaleDateString("en-US", {weekday: "long"})} ${esc(e.date)}">${lab(e)}${e.dte ? `<small>${esc(e.dte)}d</small>` : ""}</button>`).join("");
   }
   function showName() {
     const c = S.chain;
@@ -302,10 +302,10 @@
     const above = call ? "below" : "above", beyond = call ? "above" : "below";
     const lines = [];
     if (p.kind === "CREDIT")
-      lines.push(`<div>Collect <b>${money(Number(p.max_gain), false)}</b>, kept if ${sym} is <b>${above} ${kn}</b> on ${exp}. Max loss <b class="neg">${money(Number(p.max_loss), false)}</b> at or ${beyond} ${kf}.</div>`);
+      lines.push(`<div>Collect <b>${money(Number(p.max_gain), false)}</b>, kept if ${sym} is <b>${above} ${esc(kn)}</b> on ${exp}. Max loss <b class="neg">${money(Number(p.max_loss), false)}</b> at or ${beyond} ${esc(kf)}.</div>`);
     else
-      lines.push(`<div>Pay <b>${money(Number(p.max_loss), false)}</b> (the max loss). Max gain <b class="pos">${money(Number(p.max_gain), false)}</b> at or ${call ? "above" : "below"} ${kf} on ${exp}.</div>`);
-    const facts = [`Breakeven <b>${p.breakeven}</b>`];
+      lines.push(`<div>Pay <b>${money(Number(p.max_loss), false)}</b> (the max loss). Max gain <b class="pos">${money(Number(p.max_gain), false)}</b> at or ${call ? "above" : "below"} ${esc(kf)} on ${exp}.</div>`);
+    const facts = [`Breakeven <b>${esc(p.breakeven)}</b>`];
     if (und) {
       const be = Number(p.breakeven), pct = (und - be) / und * 100, bull = st.bias === "BULLISH", room = bull ? pct : -pct;
       facts.push(`${sym} ${px(und)}: ${room >= 0 ? `${Math.abs(pct).toFixed(1)}% cushion` : `needs ${Math.abs(pct).toFixed(1)}% ${bull ? "up" : "down"}`}`);
@@ -316,7 +316,7 @@
     lines.push(`<div>${facts.join(" · ")}</div>`);
     return lines.join("");
   }
-  const kind1 = (p, r) => `${fmtK(r.strike)}${p.put_call === "CALL" ? "C" : "P"}`;
+  const kind1 = (p, r) => `${esc(fmtK(r.strike))}${p.put_call === "CALL" ? "C" : "P"}`;
   function renderPlan() {
     const p = S.plan, calc = $("sp-calc"), go = $("sp-go"), why = $("sp-why");
     const live = HEALTH === "live";
@@ -327,8 +327,8 @@
     else {
       const kt = KIND_TXT[p.kind] || "";
       calc.innerHTML = (p.legs || []).map(l => `<div class="pr"><span>${legTxt(l, p.qty)}</span></div>`).join("")
-        + (p.mid != null ? `<div class="pr"><span class="mut">Net mid / natural</span><span class="num">${p.mid} / ${p.natural}</span></div>` : "")
-        + (p.ok ? `<div class="pr tot"><span>Limit (${kt})</span><span class="num">${p.limit}</span></div>
+        + (p.mid != null ? `<div class="pr"><span class="mut">Net mid / natural</span><span class="num">${esc(p.mid)} / ${esc(p.natural)}</span></div>` : "")
+        + (p.ok ? `<div class="pr tot"><span>Limit (${esc(kt)})</span><span class="num">${esc(p.limit)}</span></div>
           <div class="pr"><span>Max loss (1R)${p.qty > 1 ? ` <span class="mut">${p.qty} × ${money(Number(p.max_loss_each), false)}</span>` : ""} <span class="mut">· gain</span></span><span class="num"><span class="neg">${money(-Number(p.max_loss))}</span> <span class="mut">/</span> <span class="pos">${money(Number(p.max_gain))}</span></span></div>` : "")
         + (p.errors || []).map(e => `<div class="err">${esc(e)}</div>`).join("")
         + (p.warnings || []).map(w => `<div class="amb" style="font-size:12px">${esc(w)}</div>`).join("");
@@ -640,7 +640,7 @@
         <button type="button" class="btn danger-solid spx" data-spw="close" data-limit="${esc(priced ? p.limit : "")}" data-qty="${sp.state === "OPEN" && q != null ? q : ""}"${priced && live && open && !BUSY.has(sp.spread_id) && !samePx && (sp.state !== "OPEN" || q != null) ? "" : " disabled"}${samePx ? ' title="The close is already working at this price"' : ""}>${BUSY.has(sp.spread_id) ? "Working..." : label}</button></div>
       <div class="why" style="margin-top:6px">${!p ? "Quoting..." : !p.ok ? `<span class="neg">${esc((p.errors || []).join("; "))}</span>`
         : sp.state === "OPEN" && q == null ? `<span class="neg">Close 1 to ${all} spreads (empty: all).</span>`
-        : `${tgtNote(work, n, all)}${side} ${n < all ? n + " of " + all + " " : ""}at ${p.limit} · mid ${p.mid} · natural ${p.natural}${(b => b ? ` · <b class="${cls(b.net)}">banks ${money(b.net)}</b> after about ${money(b.fees, false)} round-trip fees (${money(b.gross)} before fees)` : "")(banked(sp, lastState, Number(p.limit), n))} · ${W.entry === "natural" ? "natural is priced to fill at once (not guaranteed)" : "a limit at mid or your price can wait unfilled"} · DAY limit order`}</div>
+        : `${tgtNote(work, n, all)}${esc(side)} ${n < all ? n + " of " + all + " " : ""}at ${esc(p.limit)} · mid ${esc(p.mid)} · natural ${esc(p.natural)}${(b => b ? ` · <b class="${cls(b.net)}">banks ${money(b.net)}</b> after about ${money(b.fees, false)} round-trip fees (${money(b.gross)} before fees)` : "")(banked(sp, lastState, Number(p.limit), n))} · ${W.entry === "natural" ? "natural is priced to fill at once (not guaranteed)" : "a limit at mid or your price can wait unfilled"} · DAY limit order`}</div>
       ${sp.state === "CLOSING" ? `<div class="warnline" style="margin-top:6px">Close working${wc && wc.price != null ? ` at ${Number(wc.price).toFixed(2)}` : ""}, not filled yet.
         <button type="button" class="btn sm danger spx" data-spw="cancel"${live ? "" : " disabled"}>Cancel close</button></div>` : ""}</div>`;
   }
@@ -666,11 +666,11 @@
           <span class="tag ${TAGS[sp.state] || ""}">${esc(sp.state.replace("_", " "))}</span></span>
           <div class="sub">companion spread · sent ${tET(sp.created)}${d != null ? ` · expires ${esc(sp.expiration)} (${d}d)` : ""} · no stop at Schwab: the most it can lose is the max loss</div></div>
         <div class="exitbox"><div class="pl ${cls(pnl)}" title="Open P&amp;L at the legs' marks (mid), before fees">${pnl == null ? "-" : money(pnl)}</div>
-          ${bk ? `<div class="why" title="If the Close fills at its limit, after round-trip fees">if closed ${W.entry === "limit" ? "at your limit" : "at " + W.entry} ${bp.limit}: <b class="${cls(bk.net)}">${money(bk.net)}</b> net</div>` : ""}
+          ${bk ? `<div class="why" title="If the Close fills at its limit, after round-trip fees">if closed ${W.entry === "limit" ? "at your limit" : "at " + esc(W.entry)} ${esc(bp.limit)}: <b class="${cls(bk.net)}">${money(bk.net)}</b> net</div>` : ""}
           <div class="btns">${resolve}</div></div>
       </div>
       <div class="metrics">
-        <div><div class="lbl">Entry (${t.basis}) / now</div><div class="v">${t.entry != null ? Number(t.entry).toFixed(2) : "?"} / ${v == null ? "-" : v.toFixed(2)}</div></div>
+        <div><div class="lbl">Entry (${esc(t.basis)}) / now</div><div class="v">${t.entry != null ? Number(t.entry).toFixed(2) : "?"} / ${v == null ? "-" : v.toFixed(2)}</div></div>
         <div><div class="lbl">Live R</div><div class="v xl ${r == null ? "mut" : cls(r)}">${r == null ? "-" : fmtR(r)}</div></div>
         <div><div class="lbl">Max loss (1R)</div><div class="v neg">${t.max_loss != null ? money(-t.max_loss) : "?"}</div></div>
         <div><div class="lbl">Max gain · breakeven</div><div class="v">${t.max_gain != null ? money(t.max_gain, false) : "?"} · ${t.breakeven != null ? Number(t.breakeven).toFixed(2) : "?"}</div></div>

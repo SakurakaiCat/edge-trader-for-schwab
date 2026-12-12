@@ -5,8 +5,13 @@ actions on an expired contract. So during tests its clock reads the fixtures' da
 moved by whole days only: the time of day and every interval between calls stay real.
 """
 import datetime as _dt
+import os
 
 import pytest
+
+# The suite predates the local-loopback key bootstrap and drives the app directly. Dedicated
+# auth tests enable it again with monkeypatch.
+os.environ.setdefault("EDGE_TRADER_DISABLE_LOCAL_AUTH", "1")
 
 FIXTURE_DAY = _dt.date(2026, 11, 3)
 

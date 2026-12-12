@@ -26,8 +26,7 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 echo [2/3] Installing the packages (schwabdev, FastAPI, uvicorn, pywebview)
-".venv\Scripts\python.exe" -m pip install --quiet --upgrade pip
-".venv\Scripts\python.exe" -m pip install --quiet -r requirements.txt
+".venv\Scripts\python.exe" -m pip install --quiet --require-hashes -r requirements.txt
 if errorlevel 1 goto :fail
 
 echo [3/3] Creating .env for your Schwab app key and secret

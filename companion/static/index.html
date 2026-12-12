@@ -6,16 +6,14 @@
 <title>Edge Trader for Schwab</title>
 <link rel="icon" type="image/png" sizes="64x64" href="/icon.png?v=2">
 <link rel="icon" href="/favicon.ico?v=2" sizes="any">
-<!-- Inter (text) and JetBrains Mono (numbers). Offline, the page falls back to Segoe UI / Consolas. -->
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<!-- System fonts only: no font or tracking request leaves this computer. -->
 <style>
   :root {
     --bg: #0b0e13; --panel: #12171e; --panel2: #0f141a; --raise-hi: #222c38;
     --line: #212a35; --line-hi: #2e3a48; --text: #dde3ea; --muted: #7f8a97; --dim: #4f5966;
     --green: #3fb68b; --green-bg: rgba(63,182,139,.12); --red: #e5534b; --red-bg: rgba(229,83,75,.12);
     --amber: #d6a52b; --amber-bg: rgba(214,165,43,.12); --blue: #4c8dff; --blue-bg: rgba(76,141,255,.14);
-    --sans: "Inter", "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", Consolas, monospace;
+    --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, "Cascadia Mono", monospace;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 var(--sans); }
@@ -498,7 +496,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc = s => String(s ?? "").replace(/[&<>'"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c]));
 const money = (v, sign = true) => {
   if (v === null || v === undefined || isNaN(v)) return "-";
   const s = Math.abs(v).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -1263,7 +1261,7 @@ function renderUpdate(st) {
   const u = st.update, b = $("update-banner");
   if (!u || UPDATE_HIDDEN === u.version || VIEW) { b.style.display = "none"; return; }
   b.style.display = "block";
-  b.innerHTML = `Edge Trader ${esc(u.version)} is available (you have ${esc(u.current)}). <a href="${esc(u.url)}" target="_blank" rel="noopener">Release notes and update steps</a>
+  b.innerHTML = `Edge Trader ${esc(u.version)} is available (you have ${esc(u.current)}). <a href="${esc(u.url)}" target="_blank" rel="noopener noreferrer">Release notes and update steps</a>
     <button type="button" class="btn sm ghost" id="update-hide">Hide</button>`;
   $("update-hide").onclick = () => { UPDATE_HIDDEN = u.version; try { localStorage.setItem("updateHidden", u.version); } catch (e) {} b.style.display = "none"; };
 }
@@ -1453,10 +1451,10 @@ function renderChain() {
   const n = v => v == null ? "-" : v;
   box.innerHTML = `<table><thead><tr><th>Strike</th><th>Bid</th><th>Ask</th><th>Mark</th><th>Δ</th><th>Sprd</th><th>OI</th></tr></thead><tbody>
     ${rows.map((r, i) => `<tr class="row${r.itm ? " itm" : ""}${T.opt && T.opt.symbol === r.symbol ? " sel" : ""}${i === atm ? " atm" : ""}" data-sym="${esc(r.symbol)}">
-      <td>${fmtK(r.strike)}${cp}${i === atm ? ` <span class="mut" style="font-size:10px">ATM</span>` : ""}</td><td>${px(r.bid)}</td><td>${px(r.ask)}</td><td>${px(r.mark)}</td>
+      <td>${esc(fmtK(r.strike))}${cp}${i === atm ? ` <span class="mut" style="font-size:10px">ATM</span>` : ""}</td><td>${px(r.bid)}</td><td>${px(r.ask)}</td><td>${px(r.mark)}</td>
       <td>${r.delta == null ? "-" : r.delta.toFixed(2).replace(/^(-?)0\./, "$1.")}</td>
       <td class="${r.spread_pct > 10 ? "wide" : ""}">${r.spread_pct == null ? "-" : r.spread_pct.toFixed(r.spread_pct < 10 ? 1 : 0) + "%"}</td>
-      <td>${r.oi == null ? "-" : r.oi >= 1000 ? (r.oi / 1000).toFixed(1) + "k" : n(r.oi)}</td></tr>`).join("")}</tbody></table>`;
+      <td>${esc(r.oi == null ? "-" : r.oi >= 1000 ? (r.oi / 1000).toFixed(1) + "k" : n(r.oi))}</td></tr>`).join("")}</tbody></table>`;
   const sel = box.querySelector("tr.sel") || box.querySelector("tr.atm");
   if (sel && !box.dataset.scrolled) { box.scrollTop = Math.max(0, sel.offsetTop - box.clientHeight / 2); box.dataset.scrolled = "1"; }
 }
@@ -1468,7 +1466,7 @@ function renderExps() {
   const shown = T.exps.slice(0, T.showAllExps ? 40 : 6);
   const lab = e => { const d = new Date(e.date + "T12:00:00");
     return e.dte === 0 ? "0DTE" : `${d.toLocaleDateString("en-US", {weekday: "short"})} ${d.getDate()} ${MONTHS[d.getMonth()]}`; };
-  el.innerHTML = shown.map(e => `<button type="button" class="btn${e.date === T.exp ? " on" : ""}" data-exp="${e.date}" title="${e.date}">${lab(e)}<small>${e.dte}d</small></button>`).join("")
+  el.innerHTML = shown.map(e => `<button type="button" class="btn${e.date === T.exp ? " on" : ""}" data-exp="${esc(e.date)}" title="${esc(e.date)}">${lab(e)}<small>${esc(e.dte)}d</small></button>`).join("")
     + (T.exps.length > 6 ? `<button type="button" class="btn ghost" data-more="1">${T.showAllExps ? "less" : "more"}</button>` : "");
 }
 async function loadExpirations() {

@@ -281,7 +281,7 @@
         <div class="jr-row"><input class="jr-in mono" id="jr-url" placeholder="http://127.0.0.1:8010" spellcheck="false" autocomplete="off" value="${esc(d.url)}">
           <button type="button" class="btn" id="jr-test">Test</button></div>
         <label class="jr-chk" id="jr-remote-row"${isLocal(d.url) ? ' style="display:none"' : ""}><input type="checkbox" id="jr-remote"${d.allow_remote ? " checked" : ""}>
-          Allow a journal on another computer <span class="amb">(your trades and notes will be sent there)</span></label>
+          Allow a journal on another computer <span class="amb">(https:// required: your trades and notes will be sent there)</span></label>
         <div class="result" id="jr-testmsg" style="display:none"></div></div>
       <div class="jr-sec" id="jr-acc"></div>
       <div class="jr-grid">

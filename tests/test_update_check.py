@@ -4,7 +4,7 @@ from companion import update_check as uc
 
 
 def _fetch(tag):
-    return lambda: {"tag": tag, "url": f"https://example.invalid/{tag}"}
+    return lambda: {"tag": tag, "url": f"https://github.com/simonro/edge-trader-for-schwab/releases/tag/{tag}"}
 
 
 def test_newer_same_and_older(tmp_path, monkeypatch):
@@ -20,7 +20,7 @@ def test_newer_same_and_older(tmp_path, monkeypatch):
 def test_cache_hit_skips_the_network(tmp_path, monkeypatch):
     monkeypatch.delenv("EDGE_TRADER_NO_UPDATE_CHECK", raising=False)
     c = tmp_path / "u.json"
-    c.write_text(json.dumps({"checked": 1000, "latest": {"tag": "v2.0.0", "url": "x"}}))
+    c.write_text(json.dumps({"checked": 1000, "latest": {"tag": "v2.0.0", "url": "https://github.com/simonro/edge-trader-for-schwab/releases/tag/v2.0.0"}}))
     def boom():
         raise AssertionError("network used despite a fresh cache")
     assert uc.check(now=1000 + 3600, cache=c, fetch=boom, current="1.0.0")["version"] == "v2.0.0"
@@ -33,3 +33,12 @@ def test_network_error_is_silent_and_opt_out_works(tmp_path, monkeypatch):
     assert uc.check(now=1, cache=tmp_path / "u.json", fetch=fail) is None
     monkeypatch.setenv("EDGE_TRADER_NO_UPDATE_CHECK", "1")
     assert uc.check(now=1, cache=tmp_path / "v.json", fetch=_fetch("v9.0.0")) is None
+
+
+def test_release_url_only_accepts_this_repos_github_release(tmp_path, monkeypatch):
+    monkeypatch.delenv("EDGE_TRADER_NO_UPDATE_CHECK", raising=False)
+    bad = "javascript:alert(1)"
+    fetch = lambda: {"tag": "v9.0.0", "url": bad}
+    assert uc.check(now=1, cache=tmp_path / "u.json", fetch=fetch, current="1.0.0") is None
+    assert uc.release_url("https://github.com/simonro/edge-trader-for-schwab/releases/tag/v2") is not None
+    assert uc.release_url("https://github.com.evil.example/simonro/edge-trader-for-schwab/releases/tag/v2") is None

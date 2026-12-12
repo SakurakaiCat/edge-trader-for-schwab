@@ -84,6 +84,22 @@ def is_local_url(url: str) -> bool:
         return False
 
 
+def validate_journal_url(url: str, allow_remote: bool = False) -> None:
+    """A loopback journal may use plain HTTP; anything else must use HTTPS so fills and notes
+    are not readable or changeable by the network between the two machines."""
+    p = urllib.parse.urlparse(url)
+    if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or p.path not in ("", "/"):
+        raise JournalError("Enter the journal's address, like http://127.0.0.1:8010")
+    if is_local_url(url):
+        return
+    if p.scheme != "https":
+        raise JournalError("A journal on another computer must use https:// so trades and notes are not sent "
+                           "in plaintext. Plain http:// is only accepted on this computer.")
+    if not allow_remote:
+        raise JournalError("That address is not on this computer. Tick 'Allow a journal on another "
+                           "computer' if you mean it: trades and notes will be sent there.")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """The journal never redirects: a redirect could send Edge Trader to another server than the one the
     user approved, so it is refused (it comes back as an HTTP error with the redirect's status)."""
@@ -93,7 +109,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
                                      headers, fp)
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+_DEFAULT_OPENER = urllib.request.build_opener(_NoRedirect)
+_OPENER = _DEFAULT_OPENER
 
 
 def _symbol_of(txn: dict) -> str | None:
@@ -232,12 +250,7 @@ class Journal:
         if "url" in body:
             url = str(body["url"] or "").strip().rstrip("/")
             if url:
-                p = urllib.parse.urlparse(url)
-                if p.scheme not in ("http", "https") or not p.hostname or p.path not in ("", "/"):
-                    raise JournalError("Enter the journal's address, like http://127.0.0.1:8010")
-                if not is_local_url(url) and not body.get("allow_remote"):
-                    raise JournalError("That address is not on this computer. Tick 'Allow a journal on "
-                                       "another computer' if you mean it: trades and notes will be sent there.")
+                validate_journal_url(url, bool(body.get("allow_remote")))
             cur["url"] = url
             cur["allow_remote"] = bool(body.get("allow_remote")) and bool(url) and not is_local_url(url)
             self._library = None
@@ -306,11 +319,13 @@ class Journal:
         base = url or self.settings()["url"]
         if not base:
             raise JournalError("No journal address set (Journal settings).")
+        validate_journal_url(base, allow_remote=True)       # also stops a plaintext address saved before this rule
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(base + path, data=data, method=method,
                                      headers={"Content-Type": "application/json", "Accept": "application/json"})
+        opener = _LOCAL_OPENER if (_OPENER is _DEFAULT_OPENER and is_local_url(base)) else _OPENER
         try:
-            with _OPENER.open(req, timeout=timeout) as r:
+            with opener.open(req, timeout=timeout) as r:
                 raw = r.read().decode()
             try:
                 return r.status, json.loads(raw or "null")
@@ -332,12 +347,7 @@ class Journal:
 
     def test(self, url: str | None = None, allow_remote: bool = False) -> dict:
         if url:
-            p = urllib.parse.urlparse(url)
-            if p.scheme not in ("http", "https") or not p.hostname or p.path not in ("", "/"):
-                raise JournalError("Enter the journal's address, like http://127.0.0.1:8010")
-            if not is_local_url(url) and not allow_remote:
-                raise JournalError("That address is not on this computer. Tick 'Allow a journal on another "
-                                   "computer' first if you mean it: trades and notes will be sent there.")
+            validate_journal_url(url, allow_remote)
         code, info = self._http("GET", "/api/sync/info", url=url)
         if code == 404:
             raise JournalError("This journal has no Edge Trader sync yet. Update Trading Journal AI.")

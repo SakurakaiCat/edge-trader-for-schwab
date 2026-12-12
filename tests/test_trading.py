@@ -1623,6 +1623,39 @@ def test_parse_chain_cleans_schwab_values():
     assert parse_chain(body, "PUT")["rows"] == []
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("symbol", 'AAPL"><img src=x onerror=alert(1)>'),
+    ("strikePrice", '235"><img src=x onerror=alert(1)>'),
+    ("bid", '0.40"><img src=x onerror=alert(1)>'),
+    ("openInterest", '6200"><img src=x onerror=alert(1)>'),
+    ("daysToExpiration", '20</small><img src=x onerror=alert(1)>'),
+    ("multiplier", '100"><img src=x onerror=alert(1)>'),
+])
+def test_parse_chain_rejects_markup_typed_fields(field, value):
+    from companion.trading import parse_chain
+    contract = {"symbol": "AAPL  261120C00235000", "strikePrice": 235.0, "bid": 0.40, "ask": 0.42,
+                "mark": 0.41, "openInterest": 6200, "daysToExpiration": 20, "multiplier": 100.0,
+                field: value}
+    body = {"callExpDateMap": {"2026-11-20:20": {"235.0": [contract]}}}
+    with pytest.raises(ValueError, match="malformed option chain"):
+        parse_chain(body, "CALL")
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("expirationDate", '2026-11-06"><img src=x onerror=alert(1)>'),
+    ("daysToExpiration", '6</small><img src=x onerror=alert(1)>'),
+    ("standard", "true"),
+])
+def test_parse_expirations_rejects_markup_typed_fields(field, value):
+    from companion.trading import parse_expirations
+    entry = {"expirationDate": "2026-11-06", "daysToExpiration": 6, "expirationType": "W",
+             "standard": True, field: value}
+    with pytest.raises(ValueError, match="malformed option expiration list"):
+        parse_expirations({"expirationList": [
+            {"expirationDate": "2026-11-02", "daysToExpiration": 2, "expirationType": "W", "standard": True},
+            entry]})
+
+
 class ChainClient(FakeClient):
     def __init__(self):
         super().__init__()

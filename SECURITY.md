@@ -22,10 +22,11 @@ Edge Trader can **place, change and cancel real orders** in a brokerage account,
 
 - anything that could send an order without the user's click, send it twice, or send the wrong
   symbol, side or size;
-- the local server: it listens on `127.0.0.1` only, refuses other host names, and order requests need
-  the `X-Companion` header from the app's own page (same origin). A way around any of that is a
-  serious report;
-- Schwab credentials and tokens (`.env`, `~/.schwabdev/tokens.db`) and the account data in `data/`;
+- the local server: it listens on `127.0.0.1` only, refuses other host names, requires the local-key
+  cookie bootstrapped from `data/local_api_key`, and order requests also need the `X-Companion`
+  header from the app's own page (same origin). A way around any of that is a serious report;
+- Schwab credentials and tokens (`.env`, the encrypted `~/.schwabdev/tokens.db` and its operating-system
+  credential-store key) and the account data in `data/`;
 - the floating windows (they start a local process).
 
 ## Data and credentials

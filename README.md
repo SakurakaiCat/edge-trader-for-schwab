@@ -48,6 +48,7 @@ name are refused). It needs no account and sends no telemetry.
 ### What stays local
 
 - Your Schwab tokens (`~/.schwabdev/tokens.db`, managed by Schwabdev) and your app key and secret (`.env`).
+  The tokens are encrypted; their key lives in your operating system's credential store.
 - Everything the app records: positions, orders, fills, the action log and your settings, in `data/companion.db`.
 - Live prices from [Edge Scanner](#works-better-with-edge-scanner), if you connect it: both apps run on this
   computer and talk over `127.0.0.1` only. Edge Trader asks it for the symbols it charts; nothing else goes across.
@@ -57,10 +58,10 @@ name are refused). It needs no account and sends no telemetry.
 - **Schwab** (`api.schwabapi.com`): the Trader API calls that read your account and send the orders you click.
 - **GitHub** (`api.github.com`), once a day: a check for a newer Edge Trader release. It only shows a
   notice; it never downloads or installs anything. Turn it off with `EDGE_TRADER_NO_UPDATE_CHECK=1` in `.env`.
-- **Google Fonts**: the page loads the Inter and JetBrains Mono fonts. Offline it falls back to system fonts.
 - **Your trading journal**, only if you set it up and only when you press Apply: the Journal sync sends your
   fills and your notes to the [Trading Journal AI](https://github.com/simonro/Trading-Journal-AI) address you
-  enter. It must be on this computer unless you tick "Allow a journal on another computer".
+  enter. It must be on this computer unless you tick "Allow a journal on another computer"; a remote
+  journal must use `https://`.
 - **Telegram** (`api.telegram.org`), only if you put your own bot token and chat id in `.env` and switch
   "Send alerts to Telegram" on: position alerts (near stop, near target, +1R reached, volume surge,
   rejection at a level) and a notice when
@@ -71,6 +72,11 @@ name are refused). It needs no account and sends no telemetry.
 
 Keys live in `.env` on your machine, which is never committed. Do not share or commit `.env`, the
 `data` folder, the tokens file, or screenshots of your real account.
+
+The dashboard itself is also locked: `launch.bat` carries the random local key from
+`data/local_api_key` into the browser once, and the browser keeps a strict HttpOnly cookie after
+that. If you open the address by hand and it asks for a key, copy it from that file. This is a
+boundary against other users and local clients, not against malware already running as your user.
 
 ## What's inside
 
@@ -294,7 +300,7 @@ Requirements: Windows 10 or 11 and [Python 3.11 or newer](https://www.python.org
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt     # Windows: .venv\Scripts\python.exe
+.venv/bin/python -m pip install --require-hashes -r requirements.txt     # Windows: .venv\Scripts\python.exe
 cp .env.example .env                                     # then put your App Key and Secret in it
 .venv/bin/python -m companion.login                      # sign in to Schwab
 .venv/bin/python -m companion                            # then open http://127.0.0.1:8770
@@ -319,8 +325,9 @@ folder across, run `setup.bat` once, then `launch.bat`.
 |---|---|
 | `SCHWAB_APP_KEY`, `SCHWAB_APP_SECRET` | Your Schwab app (required). |
 | `SCHWAB_CALLBACK_URL` | Must match your app's callback URL. Default `https://127.0.0.1`. |
-| `SCHWAB_TOKENS_DB` | Where Schwabdev keeps the tokens. Default `~/.schwabdev/tokens.db`. |
-| `SCHWAB_ENV_FILE` | Read the keys from another app's `.env`, to share one Schwab sign-in between apps. |
+| `SCHWAB_TOKENS_DB` | Where Schwabdev keeps the encrypted tokens. Default `~/.schwabdev/tokens.db`. |
+| `SCHWAB_TOKEN_ENCRYPTION_KEY` | Optional Fernet key for systems without an OS credential store. Normally unset: Windows/macOS/Linux keyring is used. |
+| `SCHWAB_ENV_FILE` | Read the keys from another app's `.env`, to share one Schwab sign-in between apps. Shared encrypted tokens need the same schwabdev encryption key in every app. |
 | `COMPANION_PORT` | The local port. Default `8770`. |
 | `EDGE_TRADER_NO_UPDATE_CHECK` | `1` turns off the daily check for a newer release. |
 | `EDGE_TELEGRAM_TOKEN`, `EDGE_TELEGRAM_CHAT` | Your own Telegram bot and chat, for position alerts. Then switch "Send alerts to Telegram" on in Alerts. |

@@ -92,9 +92,11 @@ def test_local_url_check():
 def test_settings_validate_and_refuse_a_remote_journal_without_consent(j):
     s = j.settings()
     assert s["exclude_symbols"] == ["/ES", "COHR"] and s["routes"] == {"STOCK": 1, "OPTION": 1, "FUTURE": 4}
+    with pytest.raises(JournalError, match="must use https"):
+        j.save_settings({"url": "http://192.168.1.5:8000", "allow_remote": True})
     with pytest.raises(JournalError, match="not on this computer"):
-        j.save_settings({"url": "http://192.168.1.5:8000"})
-    assert j.save_settings({"url": "http://192.168.1.5:8000", "allow_remote": True})["allow_remote"] is True
+        j.save_settings({"url": "https://192.168.1.5:8000"})
+    assert j.save_settings({"url": "https://192.168.1.5:8000", "allow_remote": True})["allow_remote"] is True
     with pytest.raises(JournalError):
         j.save_settings({"url": "ftp://127.0.0.1"})
 
@@ -515,11 +517,20 @@ def test_a_dot_localhost_name_is_not_local():
 
 
 def test_test_refuses_a_remote_address_without_consent(j):
+    with pytest.raises(JournalError, match="must use https"):
+        j.test("http://192.168.1.5:8010", allow_remote=True)
     with pytest.raises(JournalError, match="not on this computer"):
-        j.test("http://192.168.1.5:8010")
+        j.test("https://192.168.1.5:8010")
     assert not j._http.calls                                   # nothing was contacted
-    j.test("http://192.168.1.5:8010", allow_remote=True)
+    j.test("https://192.168.1.5:8010", allow_remote=True)
     assert j._http.calls
+
+
+def test_plaintext_remote_saved_before_the_rule_is_never_contacted(tmp_path):
+    jr = Journal(Store(tmp_path / "c.db"))
+    jr.store.set_setting("journal", json.dumps({"url": "http://192.168.1.5:8010", "allow_remote": True}))
+    with pytest.raises(JournalError, match="must use https"):
+        Journal._http(jr, "GET", "/api/sync/info")
 
 
 def test_accounts_from_the_journal_are_numbers_and_text_only(j):
@@ -575,3 +586,36 @@ def test_an_excluded_trade_sends_no_entry_events_or_notes(j):
     payload, _ = j.build_payload()
     assert payload["transactions"] == []
     assert payload["annotations"] == [] and payload["events"] == []
+
+
+def test_local_journal_bypasses_http_proxy(tmp_path, monkeypatch):
+    import http.server
+    import threading
+    from companion.journal.sync import validate_journal_url
+
+    with pytest.raises(JournalError):
+        validate_journal_url("https://user:secret@journal.example.com", allow_remote=True)
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = (b'{"api":"edge-trader-sync","api_version":1,"journal_version":"1.0"}'
+                    if self.path == "/api/sync/info" else b'[{"id":1,"name":"Main"}]')
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        jr = Journal(Store(tmp_path / "c.db"))
+        res = jr.test(f"http://127.0.0.1:{srv.server_port}")
+        assert res["accounts"] == [{"id": 1, "name": "Main"}]
+    finally:
+        srv.shutdown()

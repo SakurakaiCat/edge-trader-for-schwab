@@ -56,7 +56,17 @@ def _run(args) -> None:
     print()
 
     import schwabdev
-    client = schwabdev.Client(app_key=key, app_secret=secret, callback_url=cb, tokens_db=str(schwab.TOKENS_DB))
+    from .filesec import private_file
+    private_file(schwab.TOKENS_DB)
+    plaintext = schwab.tokens_need_encryption()
+    try:
+        encryption = schwab.token_encryption_key()
+    except RuntimeError as exc:
+        sys.exit(f"  {exc}")
+    client = schwabdev.Client(app_key=key, app_secret=secret, callback_url=cb, tokens_db=str(schwab.TOKENS_DB),
+                              encryption=encryption)
+    if plaintext:
+        client.tokens.update_tokens(force_access_token=True)     # rewrite an old plaintext row encrypted
     if args.reauth:
         client.tokens.update_tokens(force_refresh_token=True)
 

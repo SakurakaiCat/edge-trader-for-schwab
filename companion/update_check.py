@@ -10,9 +10,11 @@ import json
 import os
 import re
 import time
+import urllib.parse
 from pathlib import Path
 
 from . import __version__
+from .filesec import private_file
 
 REPO = "simonro/edge-trader-for-schwab"
 URL = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -27,6 +29,22 @@ def _parse(v: str) -> tuple[int, ...]:
 
 def newer(latest: str, current: str = __version__) -> bool:
     return _parse(latest) > _parse(current)
+
+
+def release_url(url) -> str | None:
+    """Only a real release page of this repository is ever linked; a poisoned cache or malformed
+    API answer cannot turn the dashboard banner into a javascript:/phishing link."""
+    if not isinstance(url, str):
+        return None
+    try:
+        p = urllib.parse.urlparse(url)
+    except ValueError:
+        return None
+    if (p.scheme == "https" and p.hostname == "github.com" and not p.username and not p.password
+            and not p.query and not p.fragment
+            and re.fullmatch(rf"/{re.escape(REPO)}/releases/tag/[^/]+", p.path)):
+        return url
+    return None
 
 
 def _fetch(timeout: float = 3.0) -> dict | None:
@@ -57,10 +75,11 @@ def check(now: float | None = None, cache: Path = CACHE, fetch=_fetch, current: 
             latest = None
         if latest is not None:
             try:
-                cache.parent.mkdir(parents=True, exist_ok=True)
+                private_file(cache)
                 cache.write_text(json.dumps({"checked": now, "latest": latest}), encoding="utf-8")
             except OSError:
                 pass
-    if latest and latest.get("tag") and newer(latest["tag"], current):
-        return {"version": latest["tag"], "url": latest.get("url"), "current": current}
+    url = release_url(latest.get("url")) if latest else None
+    if latest and latest.get("tag") and url and newer(latest["tag"], current):
+        return {"version": latest["tag"], "url": url, "current": current}
     return None

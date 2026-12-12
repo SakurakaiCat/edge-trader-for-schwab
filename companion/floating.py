@@ -18,6 +18,9 @@ import os
 import sys
 from pathlib import Path
 
+from .filesec import private_dir, private_file
+from .local_auth import AUTH
+
 PORT = int(os.environ.get("COMPANION_PORT", "8770"))
 DATA = Path(__file__).resolve().parent.parent / "data"
 GEOM = DATA / "floating.json"
@@ -39,7 +42,7 @@ def _load() -> dict:
 def _save(kind: str, geom: dict) -> None:
     allg = _load()
     allg[kind] = geom
-    DATA.mkdir(parents=True, exist_ok=True)
+    private_file(GEOM)
     GEOM.write_text(json.dumps(allg, indent=1), encoding="utf-8")
 
 
@@ -90,6 +93,7 @@ def main() -> None:
         if n not in CHART_WINDOWS:
             raise SystemExit("usage: python -m companion.floating charts [1-4]")
         url, title, key = f"{url}&win={n}", f"{title} {n}", f"charts-{n}"
+    url += AUTH.fragment()                                # fragments are not sent in HTTP requests
     g = {**DEFAULTS[kind], **_load().get(key, {})}
     if not _on_screen(g):
         g = {**g, **DEFAULTS[kind], "x": None, "y": None}              # off every monitor: default size, Windows places it
@@ -111,7 +115,8 @@ def main() -> None:
             pass
 
     win.events.closing += remember
-    DATA.mkdir(parents=True, exist_ok=True)
+    private_dir(DATA)
+    private_dir(DATA / "webview")                        # WebView2 stores the local-auth cookie here
     webview.start(private_mode=False, storage_path=str(DATA / "webview"))
 
 

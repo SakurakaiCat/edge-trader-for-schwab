@@ -32,7 +32,7 @@ Requirements: Python 3.11 or newer. On Windows, run `setup.bat` once and `launch
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install --require-hashes -r requirements-dev.txt
 cp .env.example .env            # your own Schwab app key and secret
 .venv/bin/python -m companion.login
 .venv/bin/python -m companion
@@ -41,6 +41,14 @@ cp .env.example .env            # your own Schwab app key and secret
 A new install is always empty. For UI work without a Schwab account, `python -m companion --demo`
 shows invented data, never connects to Schwab, refuses every order action and keeps its own throwaway
 database (`data/demo.db`). `scripts/capture_screenshots.py` retakes the README screenshots from it.
+
+Dependency changes go in `requirements.in` (runtime) or `requirements-dev.in` (tests), then both
+locks are regenerated with hashes:
+
+```bash
+uv pip compile requirements.in --universal --generate-hashes --output-file requirements.txt
+uv pip compile requirements-dev.in --universal --generate-hashes --output-file requirements-dev.txt
+```
 
 **Never use or commit real data**: not in tests, fixtures, screenshots or issues.
 
